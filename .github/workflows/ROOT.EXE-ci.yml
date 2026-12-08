@@ -1,0 +1,86 @@
+# ROOT.EXE CI — the two things this fork verifies:
+#   1. host-gates: the exact host gate commands that pass in rootexe-evidence
+#      (host-gates-shader-opt.log, deliverable-sha256.txt) on Linux;
+#   2. windows-release: the documented product build from AGENTS.md —
+#      `cargo build --release --locked -p darner` -> target\release\darner.exe.
+# Never runs `cargo fmt` (not a gate of this repository; its style is not
+# rustfmt-clean). darner-gpu / darner-hle / apps/darner are excluded on
+# Linux because their gates run on Windows (AGENTS.md, "Windows-only in
+# practice"); the windows-release job builds the product instead.
+
+name: CI
+
+on:
+  push:
+    branches: [main, root-exe]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_DEV_INCREMENTAL: "false"
+  # xtask policy fails on __pythoncache__ artifacts otherwise.
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  host-gates:
+    name: host gates (check, clippy, tests, policy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins 1.98.1; cargo installs it on first use.
+      - name: toolchain
+        run: cargo --version && rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo check (workspace minus gpu/hle/darner)
+        run: >
+          cargo check --workspace --locked
+          --exclude darner-gpu --exclude darner-hle --exclude darner
+
+      - name: clippy (-D warnings)
+        run: >
+          cargo clippy --workspace --all-targets --all-features --locked
+          --exclude darner-gpu --exclude darner-hle --exclude darner
+          --message-format short -- -D warnings
+
+      - name: tests (host workspace)
+        run: >
+          cargo test --workspace --locked
+          --exclude darner-gpu --exclude darner-hle --exclude darner
+
+      - name: asset policy
+        run: cargo xtask policy
+
+  windows-release:
+    name: windows release build (darner.exe)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: toolchain
+        run: cargo --version && rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --release --locked -p darner
+        run: cargo build --release --locked -p darner
+
+      - name: upload darner.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: darner-windows
+          path: target/release/darner.exe
+          if-no-files-found: error
